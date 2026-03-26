@@ -1,0 +1,31 @@
+from zk import ZK
+
+# ---- Your device settings ----
+DEVICE_IP = '192.168.2.200'
+DEVICE_PORT = 4370
+# ------------------------------
+
+conn = None
+zk = ZK(DEVICE_IP, port=DEVICE_PORT, timeout=5)
+
+try:
+    print("Connecting to device...")
+    conn = zk.connect()
+    print("Connected successfully!")
+
+    # Get attendance records
+    attendances = conn.get_attendance()
+
+    print(f"\nTotal records found: {len(attendances)}")
+    print("-" * 50)
+
+    for att in attendances:
+        print(f"User ID: {att.user_id} | Time: {att.timestamp} | Status: {att.status}")
+
+except Exception as e:
+    print(f"Error: {e}")
+
+finally:
+    if conn:
+        conn.disconnect()
+        print("\nDisconnected from device.")

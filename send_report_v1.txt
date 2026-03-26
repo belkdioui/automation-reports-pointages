@@ -1,0 +1,110 @@
+from zk import ZK
+import smtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from datetime import datetime
+
+# --- CONFIGURATION ---
+DEVICE_IP   = '192.168.2.200'
+DEVICE_PORT = 4370
+
+SMTP_SERVER = "mail.mobitcom.net"
+SMTP_PORT = 465
+SENDER_EMAIL = "noreply@mobitcom.net"
+SENDER_PASSWORD = "Noreply@2026"
+RECIPIENT_EMAILS = ["elkdioui@mobitcom.net", "badre.elkdioui@gmail.com"]
+
+
+def get_time_range():
+    hour  = datetime.now().hour
+    today = datetime.now().date()
+    if 7 <= hour < 11:
+        start   = datetime(today.year, today.month, today.day, 7,  0, 0)
+        end     = datetime(today.year, today.month, today.day, 11, 0, 0)
+        subject = f"Rapport Matin - {today} (07:00 - 11:00)"
+    else:
+        start   = datetime(today.year, today.month, today.day, 12, 0, 0)
+        end     = datetime(today.year, today.month, today.day, 19, 0, 0)
+        subject = f"Rapport Soir - {today} (12:00 - 19:00)"
+    return start, end, subject
+
+
+def get_attendance_from_device(start, end):
+    zk   = ZK(DEVICE_IP, port=DEVICE_PORT, timeout=5)
+    conn = None
+    try:
+        print("Connexion à la pointeuse...")
+        conn = zk.connect()
+        print("Connecté avec succès!")
+
+        # Get users to map ID → Name
+        users    = conn.get_users()
+        user_map = {str(u.user_id): u.name for u in users}
+
+        # Get all attendance records
+        attendances = conn.get_attendance()
+
+        rows = []
+        for att in attendances:
+            if start <= att.timestamp <= end:
+                name = user_map.get(str(att.user_id), f"Inconnu (ID:{att.user_id})")
+                rows.append((name, att.timestamp.strftime("%Y-%m-%d %H:%M:%S")))
+
+        rows.sort(key=lambda x: x[1])
+        return rows, ["Nom", "Heure de Pointage"]
+
+    finally:
+        if conn:
+            conn.disconnect()
+            print("Déconnecté de la pointeuse.")
+
+
+def create_html_table(rows, columns):
+    if not rows:
+        return "<p>Aucun enregistrement trouvé pour cette période.</p>"
+    html = "<table border='1' style='border-collapse:collapse; font-family:Arial; font-size:13px;'>"
+    html += "<tr style='background-color:#2E86AB; color:white;'>"
+    for col in columns:
+        html += f"<th style='padding:8px;'>{col}</th>"
+    html += "</tr>"
+    for i, row in enumerate(rows):
+        bg = "#f2f2f2" if i % 2 == 0 else "#ffffff"
+        html += f"<tr style='background-color:{bg};'>"
+        for value in row:
+            html += f"<td style='padding:8px;'>{value}</td>"
+        html += "</tr>"
+    html += "</table>"
+    return html
+
+
+def send_email(html_content, subject, start, end):
+    msg = MIMEMultipart('alternative')
+    msg['From']    = SENDER_EMAIL
+    msg['To']      = ", ".join(RECIPIENT_EMAILS)
+    msg['Subject'] = subject
+    body = f"""
+    <html><body>
+    <h2 style='color:#2E86AB;'>{subject}</h2>
+    <p>Période : <b>{start}</b> à <b>{end}</b></p>
+    {html_content}
+    <br><p><i>Rapport automatique - Système de Pointage ZKTeco</i></p>
+    </body></html>
+    """
+    msg.attach(MIMEText(body, 'html'))
+    server = smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, timeout=10)
+    server.login(SENDER_EMAIL, SENDER_PASSWORD)
+    server.send_message(msg)
+    server.quit()
+
+
+def main():
+    start, end, subject = get_time_range()
+    print(f"Recherche des enregistrements de {start} à {end}...")
+    rows, columns = get_attendance_from_device(start, end)
+    print(f"{len(rows)} enregistrements trouvés.")
+    html_table = create_html_table(rows, columns)
+    send_email(html_table, subject, start, end)
+    print("Rapport envoyé avec succès!")
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,98 @@
+import pyodbc
+import smtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from datetime import datetime
+
+# --- CONFIGURATION ---
+DB_PATH = r"C:\Program Files (x86)\ZKTeco\ZKAccess3.5\Access.mdb"
+TABLE_NAME = "CHECKINOUT"
+DATE_FIELD = "CHECKTIME"
+
+SMTP_SERVER = "mail.mobitcom.net"      
+SMTP_PORT = 465
+SENDER_EMAIL = "noreply@mobitcom.net"
+SENDER_PASSWORD = "Noreply@2026" 
+RECIPIENT_EMAILS = ["elkdioui@mobitcom.net", "badre.elkdioui@gmail.com"] 
+
+
+def get_time_range():
+    hour = datetime.now().hour
+    today = datetime.now().strftime("%Y-%m-%d")
+    if 7 <= hour < 11:
+        start = f"{today} 07:00:00"
+        end   = f"{today} 11:00:00"
+        subject = f"Rapport Matin - {today} (07:00 - 11:00)"
+    else:
+        start = f"{today} 12:00:00"
+        end   = f"{today} 19:00:00"
+        subject = f"Rapport Soir - {today} (12:00 - 19:00)"
+    return start, end, subject
+
+def query_access_database(start, end):
+    conn_str = (
+        r'DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};'
+        f'DBQ={DB_PATH};'
+    )
+    conn = pyodbc.connect(conn_str)
+    cursor = conn.cursor()
+    query = f"""
+        SELECT u.name, c.CHECKTIME
+        FROM CHECKINOUT AS c
+        INNER JOIN USERINFO AS u ON c.USERID = u.USERID
+        WHERE c.CHECKTIME >= #{start}# AND c.CHECKTIME < #{end}#
+        ORDER BY c.CHECKTIME
+    """
+    cursor.execute(query)
+    rows = cursor.fetchall()
+    columns = ["Nom", "Heure de Pointage"]
+    conn.close()
+    return rows, columns
+
+def create_html_table(rows, columns):
+    if not rows:
+        return "<p>Aucun enregistrement trouvé pour cette période.</p>"
+    html = "<table border='1' style='border-collapse:collapse; font-family:Arial; font-size:13px;'>"
+    html += "<tr style='background-color:#2E86AB; color:white;'>"
+    for col in columns:
+        html += f"<th style='padding:8px;'>{col}</th>"
+    html += "</tr>"
+    for i, row in enumerate(rows):
+        bg = "#f2f2f2" if i % 2 == 0 else "#ffffff"
+        html += f"<tr style='background-color:{bg};'>"
+        for value in row:
+            html += f"<td style='padding:8px;'>{value}</td>"
+        html += "</tr>"
+    html += "</table>"
+    return html
+
+def send_email(html_content, subject, start, end):
+    msg = MIMEMultipart('alternative')
+    msg['From'] = SENDER_EMAIL
+    msg['To'] = ", ".join(RECIPIENT_EMAILS)
+    msg['Subject'] = subject
+    body = f"""
+    <html><body>
+    <h2 style='color:#2E86AB;'>{subject}</h2>
+    <p>Période : <b>{start}</b> à <b>{end}</b></p>
+    {html_content}
+    <br><p><i>Rapport automatique - Système de Pointage ZKTeco</i></p>
+    </body></html>
+    """
+    msg.attach(MIMEText(body, 'html'))
+    server = smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, timeout=10)
+    server.login(SENDER_EMAIL, SENDER_PASSWORD)
+    server.send_message(msg)
+    server.quit()
+
+def main():
+    start, end, subject = get_time_range()
+    print(f"Recherche des enregistrements de {start} à {end}...")
+    rows, columns = query_access_database(start, end)
+    print(f"{len(rows)} enregistrements trouvés.")
+    html_table = create_html_table(rows, columns)
+    send_email(html_table, subject, start, end)
+    print("Rapport envoyé avec succès!")
+
+if __name__ == "__main__":
+    main()
